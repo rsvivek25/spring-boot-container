@@ -1,0 +1,86 @@
+# Common application properties for all profiles
+spring:
+  application:
+    name: spring-container-demo
+
+  # JPA Configuration
+  jpa:
+    open-in-view: false
+    show-sql: ${SHOW_SQL:false}
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          batch_size: 20
+        order_inserts: true
+        order_updates: true
+
+# Server Configuration
+server:
+  port: ${SERVER_PORT:8080}
+  
+  # Tomcat Access Logs Configuration - Stdout only
+  tomcat:
+    accesslog:
+      enabled: ${ACCESS_LOG_ENABLED:true}
+      directory: ${ACCESS_LOG_DIRECTORY:}  # Empty = stdout
+      prefix: ${ACCESS_LOG_PREFIX:}
+      suffix: ${ACCESS_LOG_SUFFIX:}
+      pattern: '%h %l %u %t "%r" %s %b %D "%{Referer}i" "%{User-Agent}i"'
+      rotate: false
+      buffered: false
+    threads:
+      max: ${TOMCAT_THREADS_MAX:200}
+      min-spare: ${TOMCAT_THREADS_MIN_SPARE:10}
+    connection-timeout: ${TOMCAT_CONNECTION_TIMEOUT:20000}
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:10000}
+
+  # Graceful shutdown
+  shutdown: graceful
+
+# Logging Configuration
+logging:
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.demo.springcontainer: ${LOG_LEVEL_APP:INFO}
+    org.springframework.web: ${LOG_LEVEL_SPRING_WEB:INFO}
+    org.hibernate: ${LOG_LEVEL_HIBERNATE:WARN}
+    com.zaxxer.hikari: ${LOG_LEVEL_HIKARI:INFO}
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+  file:
+    name: ${LOG_FILE_NAME:./logs/application.log}
+    max-size: ${LOG_FILE_MAX_SIZE:10MB}
+    max-history: ${LOG_FILE_MAX_HISTORY:30}
+
+# Management & Actuator Configuration
+management:
+  endpoints:
+    web:
+      exposure:
+        include: ${ACTUATOR_ENDPOINTS:health,info,metrics,prometheus,env,hikaricp}
+      base-path: ${ACTUATOR_BASE_PATH:/actuator}
+  endpoint:
+    health:
+      show-details: ${HEALTH_SHOW_DETAILS:always}
+      probes:
+        enabled: true
+    metrics:
+      enabled: true
+  metrics:
+    enable:
+      jvm: true
+      hikaricp: true
+      tomcat: true
+      system: true
+    export:
+      prometheus:
+        enabled: true
+    tags:
+      application: ${spring.application.name}
+  health:
+    livenessState:
+      enabled: true
+    readinessState:
+      enabled: true

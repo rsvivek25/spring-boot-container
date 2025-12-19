@@ -1,0 +1,51 @@
+# Production Profile Configuration
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+  # DataSource Configuration for Production
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://prod-db-host:5432/springdemo_prod}
+    username: ${DB_USERNAME:prod_user}
+    password: ${DB_PASSWORD:changeme}
+    driver-class-name: org.postgresql.Driver
+    
+    # HikariCP Configuration for Production
+    hikari:
+      pool-name: ${HIKARI_POOL_NAME:ProdHikariPool}
+      minimum-idle: ${HIKARI_MIN_IDLE:10}
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:50}
+      max-lifetime: ${HIKARI_MAX_LIFETIME:1800000}
+      connection-timeout: ${HIKARI_CONNECTION_TIMEOUT:30000}
+      idle-timeout: ${HIKARI_IDLE_TIMEOUT:600000}
+      auto-commit: ${HIKARI_AUTO_COMMIT:true}
+      connection-test-query: SELECT 1
+      leak-detection-threshold: ${HIKARI_LEAK_DETECTION_THRESHOLD:120000}
+      register-mbeans: true
+
+  # JPA Configuration for Production
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:validate}
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+# Logging for Production
+logging:
+  level:
+    root: WARN
+    com.demo.springcontainer: INFO
+    org.springframework.web: INFO
+    org.hibernate: WARN
+    com.zaxxer.hikari: INFO
+
+# Production-specific server settings
+server:
+  port: 8080
+  tomcat:
+    accesslog:
+      enabled: true
+      directory: /var/log/spring-app/access

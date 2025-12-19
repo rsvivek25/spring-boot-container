@@ -1,0 +1,439 @@
+---
+# Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spring-demo
+  labels:
+    app: spring-container-demo
+
+---
+# ConfigMap for application configuration
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spring-app-config
+  namespace: spring-demo
+data:
+  SPRING_PROFILES_ACTIVE: "dev"
+  SERVER_PORT: "8080"
+  LOG_LEVEL_ROOT: "INFO"
+  LOG_LEVEL_APP: "INFO"
+  ACCESS_LOG_ENABLED: "true"
+  ACCESS_LOG_DIRECTORY: "logs/access"
+  ACTUATOR_ENDPOINTS: "health,info,metrics,prometheus,env"
+  HEALTH_SHOW_DETAILS: "always"
+  # HikariCP Configuration
+  HIKARI_MIN_IDLE: "5"
+  HIKARI_MAX_POOL_SIZE: "10"
+  HIKARI_CONNECTION_TIMEOUT: "30000"
+  HIKARI_IDLE_TIMEOUT: "600000"
+  HIKARI_MAX_LIFETIME: "1800000"
+  # Tomcat Configuration
+  TOMCAT_THREADS_MAX: "200"
+  TOMCAT_THREADS_MIN_SPARE: "10"
+  TOMCAT_CONNECTION_TIMEOUT: "20000"
+  TOMCAT_MAX_CONNECTIONS: "10000"
+
+---
+# Secret for sensitive data
+apiVersion: v1
+kind: Secret
+metadata:
+  name: spring-app-secret
+  namespace: spring-demo
+type: Opaque
+stringData:
+  DB_URL: "jdbc:postgresql://postgres-service:5432/springdemo_dev"
+  DB_USERNAME: "postgres"
+  DB_PASSWORD: "postgres"
+
+---
+# PostgreSQL Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: spring-demo
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16-alpine
+        ports:
+        - containerPort: 5432
+          name: postgres
+        env:
+        - name: POSTGRES_DB
+          value: "springdemo_dev"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: spring-app-secret
+              key: DB_USERNAME
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: spring-app-secret
+              key: DB_PASSWORD
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        - name: init-script
+          mountPath: /docker-entrypoint-initdb.d
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - postgres
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - postgres
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+      volumes:
+      - name: postgres-storage
+        persistentVolumeClaim:
+          claimName: postgres-pvc
+      - name: init-script
+        configMap:
+          name: postgres-init-script
+
+---
+# PostgreSQL Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: spring-demo
+  labels:
+    app: postgres
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5432
+    targetPort: 5432
+    protocol: TCP
+    name: postgres
+  selector:
+    app: postgres
+
+---
+# PostgreSQL PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+  namespace: spring-demo
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# ConfigMap for PostgreSQL init script
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-script
+  namespace: spring-demo
+data:
+  init-db.sql: |
+    CREATE TABLE IF NOT EXISTS users (
+        id BIGSERIAL PRIMARY KEY,
+        username VARCHAR(100) NOT NULL UNIQUE,
+        email VARCHAR(200) NOT NULL,
+        full_name VARCHAR(200),
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        is_active BOOLEAN DEFAULT true
+    );
+    
+    CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+    CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+    CREATE INDEX IF NOT EXISTS idx_users_is_active ON users(is_active);
+    
+    INSERT INTO users (username, email, full_name, is_active) 
+    VALUES 
+        ('admin', 'admin@example.com', 'Admin User', true),
+        ('john.doe', 'john.doe@example.com', 'John Doe', true),
+        ('jane.smith', 'jane.smith@example.com', 'Jane Smith', true)
+    ON CONFLICT (username) DO NOTHING;
+
+---
+# ConfigMap for Override Configuration (from separate repository)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spring-app-override-config
+  namespace: spring-demo
+data:
+  application-override.yml: |
+    # Override configuration from external repository
+    spring:
+      datasource:
+        hikari:
+          maximum-pool-size: 20
+          minimum-idle: 8
+    logging:
+      level:
+        com.demo.springcontainer: INFO
+    server:
+      tomcat:
+        threads:
+          max: 300
+
+---
+# Spring Boot Application Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spring-app
+  namespace: spring-demo
+  labels:
+    app: spring-container-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: spring-container-demo
+  template:
+    metadata:
+      labels:
+        app: spring-container-demo
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      containers:
+      - name: spring-app
+        # Update this to your registry URL, e.g.:
+        # image: <your-registry>/spring-demo/spring-container-demo:v1.0
+        # For OpenShift internal registry:
+        # image: image-registry.openshift-image-registry.svc:5000/spring-demo/spring-container-demo:v1.0
+        image: spring-container-demo:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        env:
+        # JAVA_OPTS - Externalized JVM configuration
+        # Add spring.config.additional-location to load external config
+        - name: JAVA_OPTS
+          value: "-Xms512m -Xmx1024m -XX:+UseG1GC -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -Djava.security.egd=file:/dev/./urandom -Dspring.config.additional-location=file:/config/override/"
+        # Spring Profile
+        - name: SPRING_PROFILES_ACTIVE
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: SPRING_PROFILES_ACTIVE
+        # Server Configuration
+        - name: SERVER_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: SERVER_PORT
+        # Database Configuration (from Secret)
+        - name: DB_URL
+          valueFrom:
+            secretKeyRef:
+              name: spring-app-secret
+              key: DB_URL
+        - name: DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: spring-app-secret
+              key: DB_USERNAME
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: spring-app-secret
+              key: DB_PASSWORD
+        # HikariCP Configuration
+        - name: HIKARI_MIN_IDLE
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HIKARI_MIN_IDLE
+        - name: HIKARI_MAX_POOL_SIZE
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HIKARI_MAX_POOL_SIZE
+        - name: HIKARI_CONNECTION_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HIKARI_CONNECTION_TIMEOUT
+        - name: HIKARI_IDLE_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HIKARI_IDLE_TIMEOUT
+        - name: HIKARI_MAX_LIFETIME
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HIKARI_MAX_LIFETIME
+        # Logging Configuration
+        - name: LOG_LEVEL_ROOT
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: LOG_LEVEL_ROOT
+        - name: LOG_LEVEL_APP
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: LOG_LEVEL_APP
+        # Access Logs Configuration
+        - name: ACCESS_LOG_ENABLED
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: ACCESS_LOG_ENABLED
+        - name: ACCESS_LOG_DIRECTORY
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: ACCESS_LOG_DIRECTORY
+        # Actuator Configuration
+        - name: ACTUATOR_ENDPOINTS
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: ACTUATOR_ENDPOINTS
+        - name: HEALTH_SHOW_DETAILS
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: HEALTH_SHOW_DETAILS
+        # Tomcat Configuration
+        - name: TOMCAT_THREADS_MAX
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: TOMCAT_THREADS_MAX
+        - name: TOMCAT_THREADS_MIN_SPARE
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: TOMCAT_THREADS_MIN_SPARE
+        - name: TOMCAT_CONNECTION_TIMEOUT
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: TOMCAT_CONNECTION_TIMEOUT
+        - name: TOMCAT_MAX_CONNECTIONS
+          valueFrom:
+            configMapKeyRef:
+              name: spring-app-config
+              key: TOMCAT_MAX_CONNECTIONS
+        resources:
+          requests:
+            memory: "768Mi"
+            cpu: "500m"
+          limits:
+            memory: "1536Mi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          initialDelaySeconds: 60
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /actuator/health/readiness
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        volumeMounts:
+        - name: app-logs
+          mountPath: /app/logs
+        - name: tomcat-logs
+          mountPath: /app/tomcat/logs
+        - name: override-config
+          mountPath: /config/override
+          readOnly: true
+      volumes:
+      - name: app-logs
+        emptyDir: {}
+      - name: tomcat-logs
+        emptyDir: {}
+      - name: override-config
+        configMap:
+          name: spring-app-override-config
+
+---
+# Spring Boot Application Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: spring-app-service
+  namespace: spring-demo
+  labels:
+    app: spring-container-demo
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8080
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: spring-container-demo
+
+---
+# Route (OpenShift specific) - Comment out if using vanilla Kubernetes
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: spring-app-route
+  namespace: spring-demo
+  labels:
+    app: spring-container-demo
+spec:
+  to:
+    kind: Service
+    name: spring-app-service
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
